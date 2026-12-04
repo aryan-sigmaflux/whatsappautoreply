@@ -123,3 +123,46 @@ async def send(api_key: str, to: str, message: dict) -> dict:
     if res.status_code >= 400 or not isinstance(body, dict) or not body.get("messages"):
         raise GetGabsError(f"GetGabs rejected the message (HTTP {res.status_code}): {str(body)[:500]}")
     return body
+
+
+async def send_template(
+    api_key: str,
+    to: str,
+    *,
+    sender: str,
+    template: str,
+    language: str,
+    body_params: list[str],
+    campaign_id: str = "",
+    receiver_name: str = "",
+) -> dict:
+    """Send an approved WhatsApp template (works outside the 24-hour window)."""
+    payload: dict = {
+        "api_key": api_key,
+        "sender": sender,
+        "messaging_product": "whatsapp",
+        "recipient_type": "individual",
+        "to": to,
+        "type": "template",
+        "template": {"name": template, "language": {"code": language}},
+    }
+    if campaign_id:
+        payload["campaign_id"] = campaign_id
+    if receiver_name:
+        payload["receiver_name"] = receiver_name
+    if body_params:
+        payload["template"]["components"] = [
+            {"type": "BODY", "parameters": [{"type": "text", "text": p} for p in body_params]}
+        ]
+    url = f"{get_settings().getgabs_base_url}/whatsappbusiness/send-templated-message"
+    try:
+        res = await _client.post(url, json=payload)
+    except httpx.HTTPError as e:
+        raise GetGabsError(f"Could not reach GetGabs: {e}") from e
+    try:
+        body = res.json()
+    except ValueError:
+        body = {"raw": res.text[:500]}
+    if res.status_code >= 400 or not isinstance(body, dict) or not body.get("messages"):
+        raise GetGabsError(f"GetGabs rejected the template (HTTP {res.status_code}): {str(body)[:500]}")
+    return body

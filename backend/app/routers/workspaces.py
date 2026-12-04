@@ -8,7 +8,7 @@ from app.deps import current_user, workspace_or_404
 from app.models import Workspace, new_webhook_token
 from app.schemas import TestSendIn, WorkspaceIn, WorkspaceOut
 from app.security import decrypt, encrypt, mask
-from app.services import getgabs
+from app.services import getgabs, reminders
 
 router = APIRouter(prefix="/api/workspaces", tags=["workspaces"], dependencies=[Depends(current_user)])
 
@@ -19,6 +19,7 @@ def to_out(ws: Workspace) -> WorkspaceOut:
         id=ws.id,
         name=ws.name,
         is_active=ws.is_active,
+        has_reminders=reminders.is_reminders_workspace(ws),
         has_api_key=bool(key),
         api_key_masked=mask(key) if key else None,
         webhook_url=f"{get_settings().public_base_url.rstrip('/')}/webhook/{ws.webhook_token}",

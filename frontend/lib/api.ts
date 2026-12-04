@@ -10,6 +10,8 @@ export type Workspace = {
   id: string;
   name: string;
   is_active: boolean;
+  /** This account sends renewal reminders, so it gets the Reminders tab. */
+  has_reminders: boolean;
   has_api_key: boolean;
   api_key_masked: string | null;
   webhook_url: string;
@@ -146,6 +148,71 @@ export type WebhookLog = {
   result: string | null;
   created_at: string;
 };
+// Reminders: renewal templates for reseller customers (one workspace only).
+export type ReminderConfig = {
+  enabled: boolean;
+  /** Days before expiry, largest first; 0 = the expiry day. */
+  days_before: number[];
+  /** HH:MM, IST */
+  send_time: string;
+  template_name: string;
+  language: string;
+  sender: string;
+  campaign_id: string;
+  /** The template's body variables {{1}}, {{2}}, ... in order. */
+  body_params: string[];
+  include_free: boolean;
+};
+export type ReminderState = {
+  config: ReminderConfig;
+  has_reseller_key: boolean;
+  has_api_key: boolean;
+  last_run_at: string | null;
+  last_run_summary: string | null;
+  next_run_at: string | null;
+  variables: string[];
+};
+export type ReminderCustomer = {
+  id: number;
+  name: string;
+  phone: string;
+  email: string;
+  plan: string;
+  is_paid: boolean;
+  expires_at: string | null;
+  is_expired: boolean;
+  days_left: number | null;
+  /** The step due now and not sent yet. */
+  due_step: number | null;
+  /** Why this customer is never reminded. */
+  skip_reason: string | null;
+  sent_steps: number[];
+};
+export type ReminderSendStatus = 'sending' | 'sent' | 'failed';
+export type ReminderSend = {
+  id: number;
+  customer_id: number;
+  name: string;
+  phone: string;
+  plan: string;
+  expires_at: string;
+  days_before: number;
+  status: ReminderSendStatus;
+  attempts: number;
+  error: string | null;
+  sent_by: string;
+  created_at: string;
+  updated_at: string;
+};
+export type ReminderRun = {
+  dry_run: boolean;
+  customers: number;
+  planned: { customer_id: number; name: string; phone: string; expires_at: string; days_left: number; step: number; params: string[] }[];
+  sent: number;
+  failed: number;
+  summary: string;
+};
+
 export type ChatSend = { response_type: 'text'; response: TextResponse } | { response_type: 'file'; response: FileResponse };
 
 // ── Fetch ──────────────────────────────────────────
@@ -257,6 +324,22 @@ export const endpoints = {
     return api<WebhookLog[]>(`/api/workspaces/${ws}/logs?${search}`);
   },
 
+  reminders: (ws: string) => api<ReminderState>(`/api/workspaces/${ws}/reminders`),
+  saveReminderConfig: (ws: string, config: ReminderConfig) =>
+    api<ReminderState>(`/api/workspaces/${ws}/reminders/config`, json(config, 'PUT')),
+  reminderCustomers: (ws: string, fresh = false) =>
+    api<ReminderCustomer[]>(`/api/workspaces/${ws}/reminders/customers${fresh ? '?fresh=true' : ''}`),
+  reminderSends: (ws: string, params: { q?: string; before?: number | null; limit?: number } = {}) => {
+    const search = new URLSearchParams();
+    if (params.q) search.set('q', params.q);
+    if (params.before) search.set('before', String(params.before));
+    if (params.limit) search.set('limit', String(params.limit));
+    return api<ReminderSend[]>(`/api/workspaces/${ws}/reminders/sends?${search}`);
+  },
+  runReminders: (ws: string, dry_run: boolean) => api<ReminderRun>(`/api/workspaces/${ws}/reminders/run`, json({ dry_run })),
+  testReminder: (ws: string, to: string, config: ReminderConfig) =>
+    api<{ ok: boolean; params: string[] }>(`/api/workspaces/${ws}/reminders/test`, json({ to, config })),
+
   upload: (ws: string, file: File) => {
     const form = new FormData();
     form.append('file', file);
@@ -284,6 +367,12 @@ export const RESPONSE_LABEL: Record<ResponseType, string> = {
   location: 'Location',
   flow: 'Flow',
 };
+
+/** "15 days before", "1 day before", "On expiry day" */
+export function stepLabel(days: number): string {
+  if (days === 0) return 'On expiry day';
+  return `${days} day${days === 1 ? '' : 's'} before`;
+}
 
 export function timeAgo(iso: string): string {
   const s = (Date.now() - new Date(iso).getTime()) / 1000;

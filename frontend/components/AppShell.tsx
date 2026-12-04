@@ -1,7 +1,7 @@
 'use client';
 
 import { useQuery } from '@tanstack/react-query';
-import { Check, ChevronsUpDown, LogOut, Menu, MessagesSquare, ScrollText, Settings2, Workflow, Zap } from 'lucide-react';
+import { BellRing, Check, ChevronsUpDown, LogOut, Menu, MessagesSquare, ScrollText, Settings2, Workflow, Zap } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
@@ -15,6 +15,8 @@ const NAV = [
   { href: '/flows', label: 'Flow Builder', icon: Workflow },
   { href: '/chats', label: 'Chats', icon: MessagesSquare },
   { href: '/logs', label: 'Logs', icon: ScrollText },
+  // Only for the account that sends renewal reminders (REMINDERS_WORKSPACE on the server).
+  { href: '/reminders', label: 'Reminders', icon: BellRing, remindersOnly: true },
 ];
 
 /** The selected workspace, falling back to the first one when the stored id is stale. */
@@ -125,7 +127,7 @@ export default function AppShell({ children, bare }: { children: React.ReactNode
       </div>
       <nav className="mt-4 flex-1 space-y-1 px-3">
         <p className="px-2 pb-1 text-xs font-medium text-slate-400">Automation</p>
-        {NAV.map(({ href, label, icon: Icon }) => {
+        {NAV.filter((item) => !item.remindersOnly || current?.has_reminders).map(({ href, label, icon: Icon }) => {
           const active = pathname === href || pathname.startsWith(href + '/');
           return (
             <Link

@@ -38,6 +38,8 @@ class WorkspaceOut(BaseModel):
     id: uuid.UUID
     name: str
     is_active: bool
+    # This is the account that sends renewal reminders (shows the Reminders tab).
+    has_reminders: bool = False
     has_api_key: bool
     api_key_masked: str | None
     webhook_url: str
@@ -363,3 +365,116 @@ class ChatSendIn(BaseModel):
             mode="json", exclude_none=True
         )
         return self
+
+
+# ── Reminders ────────────────────────────────────────
+# Renewal reminders: WhatsApp templates sent to reseller customers before their plan expires.
+
+# Placeholders a template parameter can use.
+REMINDER_VARIABLES = ("{{name}}", "{{expiry_date}}", "{{days_left}}", "{{plan}}", "{{phone}}")
+
+
+class ReminderConfig(BaseModel):
+    enabled: bool = False
+    # Send a reminder this many days before expiry (0 = the day it expires).
+    days_before: list[int] = Field(default_factory=lambda: [15, 7, 1, 0], min_length=1, max_length=10)
+    # Time of day (IST) the daily run starts.
+    send_time: str = Field(default="10:00", pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    template_name: str = Field(default="renewal_template", min_length=1, max_length=255)
+    language: str = Field(default="en_US", min_length=2, max_length=16)
+    sender: str = Field(default="919082583422", max_length=20)
+    campaign_id: str = Field(default="", max_length=255)
+    # The template's body variables {{1}}, {{2}}, ... in order.
+    body_params: list[str] = Field(default_factory=lambda: ["{{name}}", "{{expiry_date}}"], max_length=10)
+    # Also remind accounts on the Free plan (off: paid plans only).
+    include_free: bool = False
+
+    @model_validator(mode="after")
+    def _check(self):
+        if any(d < 0 or d > 365 for d in self.days_before):
+            raise ValueError("Days before expiry must be between 0 and 365")
+        self.days_before = sorted(set(self.days_before), reverse=True)
+        self.sender = "".join(ch for ch in self.sender if ch.isdigit())
+        if not self.sender:
+            raise ValueError("Sender number is required")
+        self.template_name = self.template_name.strip()
+        self.campaign_id = self.campaign_id.strip()
+        self.body_params = [p.strip() for p in self.body_params]
+        if any(not p for p in self.body_params):
+            raise ValueError("Template variables can't be empty")
+        return self
+
+
+class ReminderStateOut(BaseModel):
+    config: ReminderConfig
+    has_reseller_key: bool
+    has_api_key: bool
+    last_run_at: datetime | None
+    last_run_summary: str | None
+    # When the schedule runs next (null while it's off).
+    next_run_at: datetime | None
+    variables: list[str] = list(REMINDER_VARIABLES)
+
+
+class ReminderSendOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    customer_id: int
+    name: str
+    phone: str
+    plan: str
+    expires_at: datetime
+    days_before: int
+    status: str
+    attempts: int
+    error: str | None
+    sent_by: str
+    created_at: datetime
+    updated_at: datetime
+
+
+class ReminderCustomerOut(BaseModel):
+    id: int
+    name: str
+    phone: str
+    email: str
+    plan: str
+    is_paid: bool
+    expires_at: datetime | None
+    is_expired: bool
+    days_left: int | None
+    # The step due now and not sent yet (what the next run sends), else null.
+    due_step: int | None
+    # Why this customer is never reminded (no phone, free plan, ...), else null.
+    skip_reason: str | None
+    sent_steps: list[int]
+
+
+class ReminderRunIn(BaseModel):
+    # True: only report who would get a reminder, send nothing.
+    dry_run: bool = False
+
+
+class ReminderPlanned(BaseModel):
+    customer_id: int
+    name: str
+    phone: str
+    expires_at: datetime
+    days_left: int
+    step: int
+    params: list[str]
+
+
+class ReminderRunOut(BaseModel):
+    dry_run: bool
+    customers: int
+    planned: list[ReminderPlanned]
+    sent: int
+    failed: int
+    summary: str
+
+
+class ReminderTestIn(BaseModel):
+    to: str = Field(min_length=6, max_length=20)
+    # The settings being edited (not yet saved), so a test checks exactly what will be sent.
+    config: ReminderConfig

@@ -25,6 +25,13 @@ class Settings(BaseSettings):
 
     getgabs_base_url: str = "https://app.getgabs.com"
 
+    # Renewal reminders (Reminders tab). The reseller API lists our customers' subscriptions;
+    # its key can change plans and spend credits, so it only ever lives here, server-side.
+    reseller_api_key: str | None = None
+    reseller_base_url: str = "https://app.sigmaflux.chat/api/reseller"
+    # The one workspace that gets the Reminders tab and sends them: its id or its exact name.
+    reminders_workspace: str | None = None
+
     # When both are set, this user is created on startup if it doesn't exist.
     admin_email: str | None = None
     admin_password: str | None = None

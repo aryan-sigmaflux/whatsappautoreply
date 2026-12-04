@@ -15,21 +15,24 @@ match keywords and send the reply back through the GetGabs send API.
 backend/                  FastAPI + async SQLAlchemy (asyncpg), Python 3.12
   app/main.py             app, CORS, create_all + admin seed on startup, /media static mount
   app/config.py           Settings from env / .env (see backend/.env.example)
-  app/models.py           User, Workspace, Trigger, Flow, Chat, ChatMessage, FlowSession, ProcessedMessage, WebhookLog
+  app/models.py           User, Workspace, Trigger, Flow, Chat, ChatMessage, FlowSession, ProcessedMessage, WebhookLog,
+                          ReminderSettings, ReminderSend
   app/schemas.py          Pydantic models, incl. one response model per reply type + WhatsApp limits
   app/security.py         bcrypt, JWT (PyJWT), Fernet encryption for GetGabs API keys
   app/deps.py             current_user, workspace_or_404
-  app/routers/            auth, workspaces, triggers (+ /try), flows (+ /simulate, /import), chats, logs, uploads, webhook
+  app/routers/            auth, workspaces, triggers (+ /try), flows (+ /simulate, /import), chats, logs, reminders, uploads, webhook
   app/services/matcher.py extract_text() + find_match(): all matching rules live here
-  app/services/getgabs.py build_message() (trigger -> GetGabs payload) + send()
+  app/services/getgabs.py build_message() (trigger -> GetGabs payload) + send() + send_template()
   app/services/flows.py   flow engine: pure functions (run, choose, next_target, clean_graph, prepare_import)
   app/services/conversation.py  what to send for one inbound message (flows + triggers)
   app/services/chats.py   Chats tab log: logging messages per contact, 24-hour window
+  app/services/reseller.py  reseller API client (customers + plan expiry), read-only
+  app/services/reminders.py renewal reminders: due steps, run(), daily scheduler task
   app/create_user.py      CLI: add a login / reset a password
 frontend/                 Next.js 16 App Router, React 19, Tailwind 4, React Query, zustand
   lib/api.ts              types, fetch wrapper, all endpoint calls, labels
   store/session.ts        persisted token, user, selected workspaceId
-  components/AppShell.tsx sidebar (Setup, Auto Reply, Flow Builder, Chats, Logs), workspace switcher, auth guard;
+  components/AppShell.tsx sidebar (Setup, Auto Reply, Flow Builder, Chats, Logs, Reminders*), workspace switcher, auth guard;
                           `bare` prop = no sidebar (used by the full-screen flow canvas)
   components/ResponseForm.tsx   per-reply-type forms + validation, shared by triggers and flow steps
   components/TriggerEditor.tsx  create/edit keyword trigger
@@ -37,10 +40,11 @@ frontend/                 Next.js 16 App Router, React 19, Tailwind 4, React Que
   components/TryMessageModal.tsx "Try a message" (dry run, sends nothing)
   components/ChatView.tsx      Chats tab: chat list, conversation, composer (text or file)
   components/LogView.tsx       Logs tab: every webhook request, status, result, raw payload
+  components/ReminderView.tsx  Reminders tab (customers, sent history, Run now); ReminderSettingsModal.tsx = settings
   components/flow/        Flow Builder: FlowBuilder (canvas, palette, save), nodes (step components,
                           handles, BuilderContext), NodeEditor (side panel), TestPanel (chat simulator),
                           ImportFlowModal (JSON upload + the sample file)
-  app/setup, app/auto-reply, app/auto-reply/new, app/auto-reply/[id], app/flows, app/flows/[id], app/chats, app/logs, app/login
+  app/setup, app/auto-reply, app/auto-reply/new, app/auto-reply/[id], app/flows, app/flows/[id], app/chats, app/logs, app/reminders, app/login
 screenshots/              GetGabs UI references (gitignored)
 flow-json/                flow files ready for Import JSON (e.g. gt-auto.json)
 ```
@@ -131,6 +135,24 @@ GetGabs treats anything except a fast 200 as a failure and retries. The handler:
 - The UI polls (list every 10 s, open chat every 5 s). Messages sent from GetGabs' own panel
   aren't seen, because the webhook ignores `direction != inbound`.
 
+## Reminders tab (renewal reminders)
+
+- Only the workspace named by `REMINDERS_WORKSPACE` (exact name or id; `.env`) has it:
+  `WorkspaceOut.has_reminders` shows the nav item, and every `/reminders` endpoint 404s for others.
+- Customers come from the **reseller API** (`https://app.sigmaflux.chat/api/reseller`, header
+  `X-Reseller-Api-Key: RESELLER_API_KEY`): `GET /users?role=main&paid=1&per_page=100&page=N`, using
+  `plan.expires_at`, `phone`, `name`. 60 requests/min. Never call `POST /users/{id}/plan` (spends credits).
+  Docs: `resellerdocs.pdf` in the repo root (image-only PDF of the docs page).
+- Settings (`reminder_settings.config` JSONB = `ReminderConfig`): on/off (default **off**), steps
+  (default 15, 7, 1, 0 days before), send time IST (10:00), template `renewal_template` / `en_US`,
+  sender `919082583422`, campaign id, body params (`{{name}}`, `{{expiry_date}}` = "02 Nov 2026", ...).
+- The scheduler (`reminders.scheduler()`, started in `main.py` lifespan) checks every 2 minutes and runs
+  once a day after the send time (`last_run_on`). The due step is the smallest step >= days left, so
+  missed days catch up. Each step is sent once per customer + expiry date (unique in `reminder_sends`);
+  a renewal moves the date and starts over. Failed sends retry at the next run, up to 3 attempts.
+- Sent with `POST /whatsappbusiness/send-templated-message` (`getgabs.send_template`) using the
+  workspace's own API key. Reminders are not added to the Chats tab.
+
 ## GetGabs API (from their Postman docs)
 
 Docs: https://documenter.getpostman.com/view/40451098/2sAYJ1k2VV
@@ -146,7 +168,7 @@ Docs: https://documenter.getpostman.com/view/40451098/2sAYJ1k2VV
   `referral_source_type`.
 - Service messages only reach customers inside the 24-hour window, which an inbound
   message always opens.
-- Templates (`/whatsappbusiness/send-templated-message`) are not used.
+- Templates (`/whatsappbusiness/send-templated-message`) are used only by the Reminders tab.
 
 ## Conventions
 
