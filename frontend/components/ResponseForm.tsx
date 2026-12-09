@@ -2,6 +2,7 @@
 
 import { useQuery } from '@tanstack/react-query';
 import {
+  ClipboardList,
   ExternalLink,
   File as FileIcon,
   Info,
@@ -28,6 +29,7 @@ import {
   type QuickReplyResponse,
   type ResponseType,
   type TextResponse,
+  type WhatsAppFormResponse,
 } from '@/lib/api';
 import MediaPicker from './MediaPicker';
 import { Button, Field, Input, Select, Textarea } from './ui';
@@ -42,6 +44,7 @@ export type Responses = {
   list: ListResponse;
   location: LocationResponse;
   flow: FlowRefResponse;
+  whatsapp_form: WhatsAppFormResponse;
 };
 
 export const defaults = (): Responses => ({
@@ -58,6 +61,7 @@ export const defaults = (): Responses => ({
   },
   location: { latitude: '', longitude: '', name: '', address: '' },
   flow: { flow_id: '' },
+  whatsapp_form: { flow_id: '', header: { type: 'none' }, body: '', footer: '', button_text: '' },
 });
 
 export const RESPONSE_TYPES: { type: ResponseType; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
@@ -68,6 +72,7 @@ export const RESPONSE_TYPES: { type: ResponseType; label: string; icon: React.Co
   { type: 'list', label: 'List', icon: List },
   { type: 'location', label: 'Location', icon: MapPin },
   { type: 'flow', label: 'Flow', icon: Workflow },
+  { type: 'whatsapp_form', label: 'WhatsApp Form', icon: ClipboardList },
 ];
 
 /** Problems the server would reject, phrased for people. */
@@ -112,6 +117,14 @@ export function validateResponse(type: ResponseType, r: AnyResponse): string | n
     }
     case 'flow':
       return (r as FlowRefResponse).flow_id ? null : 'Pick the flow to start.';
+    case 'whatsapp_form': {
+      const f = r as WhatsAppFormResponse;
+      if (!f.flow_id) return 'Pick the WhatsApp form to send.';
+      if (!headerOk(f.header)) return 'Fill in the header or set it to None.';
+      if (!f.body.trim()) return 'Write the message body.';
+      if (!f.button_text.trim()) return 'Add the button label.';
+      return null;
+    }
   }
 }
 
@@ -469,6 +482,31 @@ export function ResponseForm({
       );
     }
 
+    case 'whatsapp_form': {
+      const r = value as WhatsAppFormResponse;
+      return (
+        <div className="space-y-4">
+          <p className="rounded-lg bg-emerald-50 px-3 py-2 text-xs text-emerald-800">
+            Sends a WhatsApp Flow: a form that opens inside WhatsApp when the customer taps the button.
+            {inFlow && ' When they submit it, the flow follows the Form submitted path.'}
+          </p>
+          <FormPicker workspaceId={workspaceId} value={r} onChange={(picked) => onChange({ ...r, ...picked })} />
+          <HeaderField workspaceId={workspaceId} header={r.header} onChange={(header) => onChange({ ...r, header })} />
+          <BodyField value={r.body} onChange={(body) => onChange({ ...r, body })} max={1024} />
+          <FooterField value={r.footer} onChange={(footer) => onChange({ ...r, footer })} />
+          <Field label="Button label" required counter={[r.button_text.length, 30]}>
+            <Input value={r.button_text} maxLength={30} onChange={(e) => onChange({ ...r, button_text: e.target.value })} placeholder="Kindly fill the form" />
+          </Field>
+          {!inFlow && (
+            <p className="flex items-start gap-1.5 text-xs text-muted">
+              <Info className="mt-px size-3.5 shrink-0" />
+              Submitted answers show in the Chats tab. To reply when the form is submitted, use a WhatsApp Form step in a Flow.
+            </p>
+          )}
+        </div>
+      );
+    }
+
     case 'flow':
       return (
         <FlowPicker
@@ -521,6 +559,67 @@ function FlowPicker({
             Create a flow
           </Link>
         )}
+      </p>
+    </div>
+  );
+}
+
+/** Picks a form from the WhatsApp Forms tab; its Flow ID and screen are copied into the reply. */
+function FormPicker({
+  workspaceId,
+  value,
+  onChange,
+}: {
+  workspaceId: string;
+  value: WhatsAppFormResponse;
+  onChange: (v: Pick<WhatsAppFormResponse, 'flow_id' | 'flow_name' | 'screen'>) => void;
+}) {
+  const { data, isLoading } = useQuery({ queryKey: ['forms', workspaceId], queryFn: () => endpoints.forms(workspaceId) });
+  const selected = data?.find((f) => f.flow_id === value.flow_id);
+  // Set up elsewhere (an imported flow) or since removed from the tab: keep it, but say so.
+  const unknown = !!value.flow_id && !!data && !selected;
+  const changed = selected && (selected.screen ?? '') !== (value.screen ?? '');
+  return (
+    <div className="space-y-2">
+      <Field label="Select form" required>
+        <Select
+          value={value.flow_id}
+          disabled={isLoading}
+          onChange={(e) => {
+            const f = data?.find((x) => x.flow_id === e.target.value);
+            onChange({ flow_id: f?.flow_id ?? '', flow_name: f?.name, screen: f?.screen ?? undefined });
+          }}
+        >
+          <option value="">{isLoading ? 'Loading forms…' : data?.length ? 'Choose a form' : 'No forms added yet'}</option>
+          {unknown && (
+            <option value={value.flow_id}>
+              {value.flow_name || 'Form'} ({value.flow_id}), not in WhatsApp Forms
+            </option>
+          )}
+          {data?.map((f) => (
+            <option key={f.id} value={f.flow_id}>
+              {f.name} ({f.flow_id})
+            </option>
+          ))}
+        </Select>
+      </Field>
+      {changed && (
+        <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">
+          This form&apos;s screen changed in WhatsApp Forms.{' '}
+          <button
+            type="button"
+            className="font-medium underline"
+            onClick={() => onChange({ flow_id: selected.flow_id, flow_name: selected.name, screen: selected.screen ?? undefined })}
+          >
+            Use the new settings
+          </button>
+        </p>
+      )}
+      <p className="text-xs text-muted">
+        Forms are WhatsApp Flows published in your GetGabs account.{' '}
+        <Link href="/forms" className="font-medium text-slate-700 underline-offset-2 hover:underline">
+          {data?.length ? 'Manage forms' : 'Add a form'}
+        </Link>
       </p>
     </div>
   );

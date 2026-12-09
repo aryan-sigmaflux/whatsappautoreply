@@ -1,7 +1,7 @@
 'use client';
 
 import { useMutation } from '@tanstack/react-query';
-import { Info, RotateCcw, Send, X } from 'lucide-react';
+import { ClipboardCheck, Info, RotateCcw, Send, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { endpoints, type FlowGraph, type ListResponse, type QuickReplyResponse, type SimulateResult } from '@/lib/api';
 import { MessageBubble } from '../ResponsePreview';
@@ -33,12 +33,13 @@ export default function TestPanel({
   const bottom = useRef<HTMLDivElement>(null);
 
   const step = useMutation({
-    mutationFn: (vars: { waiting: string | null; message: string; optionId?: string }) =>
+    mutationFn: (vars: { waiting: string | null; message: string; optionId?: string; submittedNodeId?: string }) =>
       endpoints.simulateFlow(workspaceId, flowId, {
         graph: getGraph(),
         waiting_node_id: vars.waiting,
         message: vars.message,
         option_id: vars.optionId ?? null,
+        submitted_node_id: vars.submittedNodeId ?? null,
       }),
     onSuccess: (res) => {
       setChat((c) => [
@@ -86,6 +87,14 @@ export default function TestPanel({
     step.mutate({ waiting, message: option.title, optionId: option.id });
   };
 
+  // Submitting a WhatsApp Form, as if the customer filled it in (works on older form messages too).
+  const submit = (nodeId: string) => {
+    if (step.isPending) return;
+    setChat((c) => [...c, { kind: 'user', text: '📋 Form submitted' }]);
+    setEnded(false);
+    step.mutate({ waiting, message: '', submittedNodeId: nodeId });
+  };
+
   return (
     <div className="flex h-full flex-col">
       <div className="flex items-center gap-2 border-b border-line px-5 py-3.5">
@@ -107,6 +116,19 @@ export default function TestPanel({
             <div key={i}>
               <MessageBubble type={item.output.response_type} response={item.output.response} />
               <OptionChips output={item.output} current={item.output.node_id === waiting} onTap={tap} />
+              {item.output.response_type === 'whatsapp_form' && (
+                <button
+                  onClick={() => submit(item.output.node_id)}
+                  title="Pretend the customer filled in and submitted the form"
+                  className={`mt-1 inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium ${
+                    item.output.node_id === waiting
+                      ? 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                      : 'border-slate-200 bg-white/70 text-slate-500 hover:bg-white'
+                  }`}
+                >
+                  <ClipboardCheck className="size-3.5" /> Submit form
+                </button>
+              )}
             </div>
           ) : item.kind === 'user' ? (
             <div key={i} className="flex justify-end">

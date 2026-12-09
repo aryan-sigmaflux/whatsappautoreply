@@ -142,6 +142,40 @@ class FlowRefResponse(BaseModel):
     flow_id: uuid.UUID
 
 
+def _clean_meta_flow_id(value: str) -> str:
+    value = (value or "").strip()
+    if not value.isdigit() or len(value) > 32:
+        raise ValueError("The Flow ID is the number WhatsApp gives the flow, e.g. 1304845874860945")
+    return value
+
+
+def _clean_screen(value: str | None) -> str | None:
+    value = (value or "").strip()
+    if value and not all(ch.isalnum() or ch == "_" for ch in value):
+        raise ValueError("The screen ID has only letters, digits and underscores, e.g. WELCOME_SCREEN")
+    return value or None
+
+
+class WhatsAppFormResponse(BaseModel):
+    """Sends a WhatsApp Flow (Meta's in-chat form). flow_id is Meta's id for the flow; it,
+    flow_name and screen are copied from the WhatsApp Forms tab when the form is picked."""
+
+    flow_id: str
+    flow_name: str | None = Field(default=None, max_length=255)
+    # The screen the form opens on; empty lets WhatsApp open the flow's first screen.
+    screen: str | None = Field(default=None, max_length=128)
+    header: Header = Header()
+    body: str = Field(min_length=1, max_length=1024)
+    footer: str | None = Field(default=None, max_length=60)
+    button_text: str = Field(min_length=1, max_length=30)
+
+    @model_validator(mode="after")
+    def _check(self):
+        self.flow_id = _clean_meta_flow_id(self.flow_id)
+        self.screen = _clean_screen(self.screen)
+        return self
+
+
 RESPONSE_MODELS: dict[str, type[BaseModel]] = {
     "text": TextResponse,
     "file": FileResponse,
@@ -150,9 +184,10 @@ RESPONSE_MODELS: dict[str, type[BaseModel]] = {
     "list": ListResponse,
     "location": LocationResponse,
     "flow": FlowRefResponse,
+    "whatsapp_form": WhatsAppFormResponse,
 }
 
-ResponseType = Literal["text", "file", "quick_reply", "cta_url", "list", "location", "flow"]
+ResponseType = Literal["text", "file", "quick_reply", "cta_url", "list", "location", "flow", "whatsapp_form"]
 MatchType = Literal["equals", "contains", "any"]
 
 
@@ -224,7 +259,7 @@ class TryMessageOut(BaseModel):
 
 class FlowNode(BaseModel):
     id: str = Field(min_length=1, max_length=64)
-    type: Literal["start", "send", "buttons", "list", "question"]
+    type: Literal["start", "send", "buttons", "list", "question", "form"]
     position: dict = {}
     data: dict = {}
 
@@ -294,6 +329,8 @@ class SimulateIn(BaseModel):
     message: str = Field(default="", max_length=4096)
     # Set when the tester taps a button/row (on any message, not only the waiting one).
     option_id: str | None = Field(default=None, max_length=200)
+    # Set when the tester submits the WhatsApp Form sent by this step.
+    submitted_node_id: str | None = Field(default=None, max_length=64)
 
 
 class SimulateOutput(BaseModel):
@@ -306,6 +343,40 @@ class SimulateOut(BaseModel):
     outputs: list[SimulateOutput]
     waiting_node_id: str | None
     note: str | None = None
+
+
+# ── WhatsApp Forms ───────────────────────────────────
+# WhatsApp Flows (Meta's in-chat forms) published in the GetGabs account, added by their id.
+
+
+class WhatsAppFormIn(BaseModel):
+    name: str = Field(min_length=1, max_length=255)
+    flow_id: str
+    screen: str | None = Field(default=None, max_length=128)
+
+    @model_validator(mode="after")
+    def _check(self):
+        self.name = self.name.strip()
+        if not self.name:
+            raise ValueError("Give the form a name")
+        self.flow_id = _clean_meta_flow_id(self.flow_id)
+        self.screen = _clean_screen(self.screen)
+        return self
+
+
+class WhatsAppFormOut(BaseModel):
+    id: uuid.UUID
+    name: str
+    flow_id: str
+    screen: str | None
+    # Triggers and flows that send this form ("Trigger: X", "Flow: Y").
+    used_by: list[str]
+    created_at: datetime
+    updated_at: datetime
+
+
+class FormTestIn(BaseModel):
+    to: str = Field(min_length=6, max_length=20)
 
 
 # ── Chats ────────────────────────────────────────────

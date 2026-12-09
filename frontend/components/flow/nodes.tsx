@@ -15,6 +15,7 @@ import {
 } from '@xyflow/react';
 import {
   CircleAlert,
+  ClipboardList,
   ExternalLink,
   File as FileIcon,
   List,
@@ -37,6 +38,7 @@ import type {
   QuickReplyResponse,
   SendType,
   TextResponse,
+  WhatsAppFormResponse,
 } from '@/lib/api';
 import { validateResponse } from '../ResponseForm';
 
@@ -64,6 +66,8 @@ export function nodeHandles(type: FlowNodeType | undefined, data: FlowNodeData):
       ];
     case 'question':
       return [...(data.cases ?? []).map((c) => c.id), 'default'];
+    case 'form':
+      return ['submitted', 'default'];
     default:
       return [];
   }
@@ -92,6 +96,8 @@ export function nodeProblem(type: FlowNodeType | undefined, data: FlowNodeData):
       if (!data.body?.trim()) return 'Write the question.';
       if ((data.cases ?? []).some((c) => !c.keywords.length)) return 'Every reply option needs a keyword.';
       return null;
+    case 'form':
+      return data.response ? validateResponse('whatsapp_form', data.response) : 'Pick the WhatsApp form to send.';
     default:
       return null;
   }
@@ -275,12 +281,27 @@ function QuestionNode({ id, data, selected }: NodeProps<BuilderNode>) {
   );
 }
 
+function FormNode({ id, data, selected }: NodeProps<BuilderNode>) {
+  const r = data.response as WhatsAppFormResponse;
+  return (
+    <Shell id={id} icon={ClipboardList} title="WhatsApp Form" tint="bg-emerald-50 text-emerald-600" selected={selected} problem={nodeProblem('form', data)}>
+      {r?.flow_id && (
+        <p className="truncate rounded-md bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-800">📋 {r.flow_name || r.flow_id}</p>
+      )}
+      <Snippet text={r?.body} placeholder="Click to pick a form and write the message" />
+      <OptionRow id="submitted" label="Form submitted" />
+      <OptionRow id="default" label="Typed something else / default" muted />
+    </Shell>
+  );
+}
+
 export const nodeTypes = {
   start: StartNode,
   send: SendNode,
   buttons: ButtonsNode,
   list: ListNode,
   question: QuestionNode,
+  form: FormNode,
 };
 
 // ── Edge with a delete button ───────────────────────

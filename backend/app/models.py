@@ -66,7 +66,7 @@ class Trigger(Base):
     keywords: Mapped[list[str]] = mapped_column(ARRAY(String), default=list)
     # Only fire for messages whose referral source contains this (e.g. "facebook").
     source: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    # text | file | quick_reply | cta_url | list | location | flow
+    # text | file | quick_reply | cta_url | list | location | flow | whatsapp_form
     response_type: Mapped[str] = mapped_column(String(32))
     response: Mapped[dict] = mapped_column(JSONB)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
@@ -120,6 +120,30 @@ class Flow(Base):
     updated_by: Mapped[User | None] = relationship(foreign_keys=[updated_by_id], lazy="joined")
 
 
+class WhatsAppForm(Base):
+    """A WhatsApp Flow (Meta's in-chat form) published in the workspace's GetGabs account.
+
+    Neither GetGabs nor this app can read flows from Meta, so the team adds each one by its
+    id. Triggers and flow steps copy flow_id / screen when the form is picked."""
+
+    __tablename__ = "whatsapp_forms"
+    __table_args__ = (UniqueConstraint("workspace_id", "flow_id"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE"), index=True
+    )
+    name: Mapped[str] = mapped_column(String(255))
+    # Meta's id for the flow
+    flow_id: Mapped[str] = mapped_column(String(32))
+    # The screen it opens on; "" = the flow's first screen
+    screen: Mapped[str] = mapped_column(String(128), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+
 class Chat(Base):
     """One contact's conversation, shown in the Chats tab. Created the first time the contact
     messages the workspace; every message to and from them is kept in ChatMessage."""
@@ -147,9 +171,10 @@ class ChatMessage(Base):
     chat_id: Mapped[int] = mapped_column(ForeignKey("chats.id", ondelete="CASCADE"), index=True)
     # in = from the contact, out = sent by us
     direction: Mapped[str] = mapped_column(String(8))
-    # in: text | button | media; out: a reply type (text, file, quick_reply, ...)
+    # in: text | button | media | form; out: a reply type (text, file, quick_reply, ...)
     kind: Mapped[str] = mapped_column(String(32))
-    # in: {"text", "message_type"}; out: the response with {{name}} filled in
+    # in: {"text", "message_type"} (form: {"flow_name", "flow_id", "answers": [{label, value}]});
+    # out: the response with {{name}} filled in
     content: Mapped[dict] = mapped_column(JSONB)
     # out only: "Flow: <name>", "Trigger: <name>" or the team member who sent it by hand
     sent_by: Mapped[str | None] = mapped_column(String(255), nullable=True)

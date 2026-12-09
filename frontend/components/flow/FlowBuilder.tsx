@@ -18,7 +18,7 @@ import {
   type Connection,
   type Edge,
 } from '@xyflow/react';
-import { ArrowLeft, Lightbulb, List, MessageCircleQuestion, Play, Reply, Save } from 'lucide-react';
+import { ArrowLeft, ClipboardList, Lightbulb, List, MessageCircleQuestion, Play, Reply, Save } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -84,6 +84,14 @@ const PALETTE: { group: string; items: PaletteItem[] }[] = [
         tint: 'bg-amber-50 text-amber-600',
         type: 'question',
         data: () => ({ body: '', cases: [{ id: newId('case'), match_type: 'equals', keywords: [] }] }),
+      },
+      {
+        key: 'form',
+        label: 'WhatsApp Form',
+        icon: ClipboardList,
+        tint: 'bg-emerald-50 text-emerald-600',
+        type: 'form',
+        data: () => ({ response: defaults().whatsapp_form }),
       },
     ],
   },

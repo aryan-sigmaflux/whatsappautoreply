@@ -188,6 +188,27 @@ async def simulate(flow_id: uuid.UUID, body: SimulateIn, ws: Workspace = Depends
     except engine.FlowInvalid as e:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e)) from e
 
+    if body.submitted_node_id:
+        # The tester submitted the WhatsApp Form of this step (the current one or an earlier one).
+        form_node = next((n for n in graph["nodes"] if n["id"] == body.submitted_node_id and n["type"] == "form"), None)
+        if not form_node:
+            return SimulateOut(outputs=[], waiting_node_id=body.waiting_node_id, note="That form step no longer exists.")
+        target = engine.next_target(graph, form_node["id"], "submitted")
+        current = form_node["id"] == body.waiting_node_id
+        if not target:
+            if current:
+                return SimulateOut(outputs=[], waiting_node_id=None, note="Form submitted. Nothing is connected to Form submitted, so the flow ends here.")
+            return SimulateOut(
+                outputs=[],
+                waiting_node_id=body.waiting_node_id,
+                note="Form submitted, but that step's Form submitted path isn't connected, so the flow stays where it was.",
+            )
+        step = engine.run(graph, target)
+        note = "Form submitted." if current else "You submitted an earlier form, so the flow continued from there."
+        if not step.waiting:
+            note += " The flow ends here."
+        return SimulateOut(outputs=step.outputs, waiting_node_id=step.waiting, note=note)
+
     if body.waiting_node_id is None and not body.option_id:
         step = engine.start(graph)
         note = None if step.outputs or step.waiting else "The Trigger isn't connected to anything yet."

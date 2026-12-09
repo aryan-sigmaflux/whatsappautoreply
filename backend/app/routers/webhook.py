@@ -7,10 +7,15 @@ GetGabs treats anything but a quick 200 as a failure and retries, so we
 acknowledge immediately, de-duplicate on message_id, and reply in the background
 (app/services/conversation.py decides what to send).
 
+A submitted WhatsApp Form arrives either as GetGabs' form webhook (no message_id) or as
+Meta's nfm_reply message. Both are de-duplicated on the form message they answer, so the
+same submission arriving in both shapes is handled once.
+
 Every request, including retries and outbound echoes, is also stored in webhook_logs
 for the Logs tab; the background task fills in its result.
 """
 
+import hashlib
 import json
 from datetime import datetime, timezone
 from urllib.parse import parse_qs
@@ -22,7 +27,7 @@ from sqlalchemy.dialects.postgresql import insert
 from app.database import SessionLocal
 from app.models import ProcessedMessage, WebhookLog, Workspace
 from app.services import conversation
-from app.services.matcher import extract_text
+from app.services.matcher import extract_form, extract_text, sender
 
 router = APIRouter(tags=["webhook"])
 
@@ -59,10 +64,6 @@ def _parse(raw: bytes) -> tuple[dict, bool]:
     return data, True
 
 
-def _contact(payload: dict) -> str:
-    return "".join(ch for ch in str(payload.get("message_from") or payload.get("profile_wa_id") or "") if ch.isdigit())
-
-
 @router.post("/webhook/{token}")
 async def receive(token: str, request: Request, background: BackgroundTasks):
     payload, readable = await _read_payload(request)
@@ -73,7 +74,11 @@ async def receive(token: str, request: Request, background: BackgroundTasks):
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Unknown webhook")
         ws.last_webhook_at = datetime.now(timezone.utc)
 
+        form = extract_form(payload) if readable else None
         message_id = str(payload.get("message_id") or "")
+        if form:
+            body = json.dumps(payload, sort_keys=True, default=str).encode()
+            message_id = f"form:{form.reply_to or hashlib.sha256(body).hexdigest()[:40]}"[:255]
         is_new = True
         if message_id:
             inserted = await db.scalar(
@@ -95,12 +100,13 @@ async def receive(token: str, request: Request, background: BackgroundTasks):
             state, result = "paused", "Not replied: this account is paused"
         else:
             state, result = "received", None
+        contact, name = sender(payload)
         log = WebhookLog(
             workspace_id=ws.id,
-            contact=_contact(payload)[:32],
-            name=str(payload.get("profile_name") or "").strip()[:255],
-            message_type=str(payload.get("message_type") or "")[:64],
-            text=extract_text(payload),
+            contact=contact[:32],
+            name=name[:255],
+            message_type="form" if form else str(payload.get("message_type") or "")[:64],
+            text=form.summary() if form else extract_text(payload),
             payload=payload,
             status=state,
             result=result,

@@ -1,7 +1,7 @@
 'use client';
 
 import { useQuery } from '@tanstack/react-query';
-import { ExternalLink, FileText, Image as ImageIcon, List, MapPin, Music, Reply, Video, Workflow } from 'lucide-react';
+import { ClipboardList, ExternalLink, FileText, Image as ImageIcon, List, MapPin, Music, Reply, Video, Workflow } from 'lucide-react';
 import Link from 'next/link';
 import { createContext, useContext } from 'react';
 import type {
@@ -15,6 +15,7 @@ import type {
   QuickReplyResponse,
   ResponseType,
   TextResponse,
+  WhatsAppFormResponse,
 } from '@/lib/api';
 import { endpoints } from '@/lib/api';
 import { useWorkspaces } from './AppShell';
@@ -168,6 +169,15 @@ function render(type: ResponseType, response: AnyResponse) {
       return (
         <Bubble buttons={<ActionButton icon={<List className="size-3.5" />} label={r.button_text} />}>
           {r.header_text && <p className="mb-1 font-semibold">{fill(r.header_text)}</p>}
+          <Body text={r.body} footer={r.footer} />
+        </Bubble>
+      );
+    }
+    case 'whatsapp_form': {
+      const r = response as WhatsAppFormResponse;
+      return (
+        <Bubble buttons={<ActionButton icon={<ClipboardList className="size-3.5" />} label={r.button_text} />}>
+          <HeaderView header={r.header} />
           <Body text={r.body} footer={r.footer} />
         </Bubble>
       );

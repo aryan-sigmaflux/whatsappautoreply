@@ -15,13 +15,15 @@ match keywords and send the reply back through the GetGabs send API.
 backend/                  FastAPI + async SQLAlchemy (asyncpg), Python 3.12
   app/main.py             app, CORS, create_all + admin seed on startup, /media static mount
   app/config.py           Settings from env / .env (see backend/.env.example)
-  app/models.py           User, Workspace, Trigger, Flow, Chat, ChatMessage, FlowSession, ProcessedMessage, WebhookLog,
-                          ReminderSettings, ReminderSend
+  app/models.py           User, Workspace, Trigger, Flow, WhatsAppForm, Chat, ChatMessage, FlowSession, ProcessedMessage,
+                          WebhookLog, ReminderSettings, ReminderSend
   app/schemas.py          Pydantic models, incl. one response model per reply type + WhatsApp limits
   app/security.py         bcrypt, JWT (PyJWT), Fernet encryption for GetGabs API keys
   app/deps.py             current_user, workspace_or_404
-  app/routers/            auth, workspaces, triggers (+ /try), flows (+ /simulate, /import), chats, logs, reminders, uploads, webhook
-  app/services/matcher.py extract_text() + find_match(): all matching rules live here
+  app/routers/            auth, workspaces, triggers (+ /try), flows (+ /simulate, /import), forms (+ /test), chats, logs,
+                          reminders, uploads, webhook
+  app/services/matcher.py extract_text() + find_match(): all matching rules live here; also sender() and
+                          extract_form() (WhatsApp Form submissions)
   app/services/getgabs.py build_message() (trigger -> GetGabs payload) + send() + send_template()
   app/services/flows.py   flow engine: pure functions (run, choose, next_target, clean_graph, prepare_import)
   app/services/conversation.py  what to send for one inbound message (flows + triggers)
@@ -32,7 +34,7 @@ backend/                  FastAPI + async SQLAlchemy (asyncpg), Python 3.12
 frontend/                 Next.js 16 App Router, React 19, Tailwind 4, React Query, zustand
   lib/api.ts              types, fetch wrapper, all endpoint calls, labels
   store/session.ts        persisted token, user, selected workspaceId
-  components/AppShell.tsx sidebar (Setup, Auto Reply, Flow Builder, Chats, Logs, Reminders*), workspace switcher, auth guard;
+  components/AppShell.tsx sidebar (Setup, Auto Reply, Flow Builder, WhatsApp Forms, Chats, Logs, Reminders*), workspace switcher, auth guard;
                           `bare` prop = no sidebar (used by the full-screen flow canvas)
   components/ResponseForm.tsx   per-reply-type forms + validation, shared by triggers and flow steps
   components/TriggerEditor.tsx  create/edit keyword trigger
@@ -40,11 +42,13 @@ frontend/                 Next.js 16 App Router, React 19, Tailwind 4, React Que
   components/TryMessageModal.tsx "Try a message" (dry run, sends nothing)
   components/ChatView.tsx      Chats tab: chat list, conversation, composer (text or file)
   components/LogView.tsx       Logs tab: every webhook request, status, result, raw payload
+  components/FormsView.tsx     WhatsApp Forms tab (add by Flow ID, Send test)
   components/ReminderView.tsx  Reminders tab (customers, sent history, Run now); ReminderSettingsModal.tsx = settings
   components/flow/        Flow Builder: FlowBuilder (canvas, palette, save), nodes (step components,
                           handles, BuilderContext), NodeEditor (side panel), TestPanel (chat simulator),
                           ImportFlowModal (JSON upload + the sample file)
-  app/setup, app/auto-reply, app/auto-reply/new, app/auto-reply/[id], app/flows, app/flows/[id], app/chats, app/logs, app/reminders, app/login
+  app/setup, app/auto-reply, app/auto-reply/new, app/auto-reply/[id], app/flows, app/flows/[id], app/forms, app/chats, app/logs,
+  app/reminders, app/login
 screenshots/              GetGabs UI references (gitignored)
 flow-json/                flow files ready for Import JSON (e.g. gt-auto.json)
 ```
@@ -57,7 +61,7 @@ flow-json/                flow files ready for Import JSON (e.g. gt-auto.json)
   workspace. "Generate new URL" rotates the token.
 - **Trigger**: `match_type` is `equals | contains | any`, plus `keywords[]` and an optional
   `source` (matched against `referral_source_domain`, e.g. `facebook`). `response_type` is
-  `text | file | quick_reply | cta_url | list | location | flow`, and `response` is JSONB validated
+  `text | file | quick_reply | cta_url | list | location | flow | whatsapp_form`, and `response` is JSONB validated
   by `RESPONSE_MODELS[response_type]`. A `flow` trigger's response is `{flow_id}` and starts that flow.
 - **Matching** (`matcher.py`) ignores case and repeated whitespace. Priority: Equals >
   Contains > Any. Within a level, a source-restricted trigger beats an unrestricted one, then
@@ -77,6 +81,7 @@ flow-json/                flow files ready for Import JSON (e.g. gt-auto.json)
   - `send`: text, file, cta_url or location. Output `next`; chains straight on.
   - `buttons` (quick reply) and `list`: wait for a reply. One output per button/row id, plus `default`.
   - `question`: sends text and waits. One output per case (`equals`/`contains` keywords), plus `default`.
+  - `form`: sends a WhatsApp Form and waits. Outputs `submitted` and `default` (typed text instead).
   - A step with nothing connected ends the flow. `MAX_STEPS = 25` stops loops of sending steps.
 - **Choosing an option:** the reply's text equals a button/row title (or its id), or matches a
   case's keywords.
@@ -104,6 +109,24 @@ flow-json/                flow files ready for Import JSON (e.g. gt-auto.json)
   saves it as a Draft.
 - **Export JSON** (download icon on each row of the Flow Builder list, `exportFlow` in `ImportFlowModal.tsx`)
   downloads a saved flow as `{name, description, graph}`, ready for Import JSON in any workspace.
+
+## WhatsApp Forms (WhatsApp Flows)
+
+- Meta's in-chat forms. Neither GetGabs' API nor Meta (no token) lets us list or read flows, so the
+  **WhatsApp Forms tab** stores them by hand: `WhatsAppForm {name, flow_id (Meta's, digits), screen}`,
+  unique per workspace. **Send test** (`POST /forms/{id}/test`) sends it, the only way to check an id.
+- Reply type `whatsapp_form` (`WhatsAppFormResponse`): `flow_id`, `flow_name`, `screen`, header/body/footer,
+  `button_text` (max 30). Triggers and `form` steps **copy** flow_id/screen when the form is picked,
+  so editing or deleting a form in the tab never changes what they send (the tab shows `used_by`).
+- Sent as `interactive.type = "flow"`, `flow_message_version "3"`, `flow_action "navigate"`; a screen
+  adds `flow_action_payload {screen}`, no screen lets WhatsApp open the first entry screen.
+- **Submissions** (`matcher.extract_form`) come as GetGabs' form webhook `{userInfo {receiver,
+  profile_name}, flow_id, flow_name, targetedMsgId, data [{field: [answers]}]}` (no message_id or
+  direction) or as Meta's `nfm_reply` inside `message_text`. Both dedupe on `form:{targeted msg id}`.
+  A submission never fires keyword triggers: it follows the `submitted` path of the contact's waiting
+  `form` step (or the only step in their flow that sends that form), else it is only logged. Answers
+  show in Chats (`kind = "form"`). Field names are Meta's raw keys; we can't read the flow's labels.
+- Not built: saving answers as variables, a no-response timeout.
 
 ## Webhook flow (`routers/webhook.py`)
 
@@ -246,7 +269,7 @@ GitHub Actions (`ci.yml`) runs on every push and PR:
 ## Not built (by choice)
 
 - GetGabs' "Default Actions" (working hours, first message) and "Chat Distribution".
-- Template, WhatsApp Flow/Form, Chatbot/AI Chatbot, Address and payment reply types.
+- Template, Chatbot/AI Chatbot, Address and payment reply types.
 - Flow steps that save answers ("Collected Data"), delays, or appointment booking.
 - Fired counts, per-contact cooldown.
 - A users page (logins are managed by CLI).

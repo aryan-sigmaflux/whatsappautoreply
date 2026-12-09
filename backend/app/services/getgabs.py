@@ -7,6 +7,7 @@ account's api_key in the JSON body.
 """
 
 import logging
+import secrets
 
 import httpx
 
@@ -97,6 +98,22 @@ def build_message(response_type: str, response: dict, name: str = "") -> dict:
         }
         if _fill(r.get("header_text"), name):
             interactive["header"] = {"type": "text", "text": _fill(r["header_text"], name)}
+    elif response_type == "whatsapp_form":
+        # A WhatsApp Flow: the button opens Meta's in-chat form. The submission comes back
+        # to the webhook (matcher.extract_form).
+        parameters: dict = {
+            "flow_message_version": "3",
+            "flow_token": f"autoreply-{secrets.token_hex(8)}",
+            "flow_id": r["flow_id"],
+            "flow_cta": r["button_text"],
+            "flow_action": "navigate",
+        }
+        if r.get("screen"):
+            parameters["flow_action_payload"] = {"screen": r["screen"]}
+        interactive["type"] = "flow"
+        interactive["action"] = {"name": "flow", "parameters": parameters}
+        if header := _header(r.get("header"), name):
+            interactive["header"] = header
     else:
         raise ValueError(f"Unknown response type {response_type!r}")
 

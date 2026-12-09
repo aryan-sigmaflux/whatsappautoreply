@@ -1,7 +1,7 @@
 'use client';
 
 import { useQuery } from '@tanstack/react-query';
-import { BellRing, Check, ChevronsUpDown, LogOut, Menu, MessagesSquare, ScrollText, Settings2, Workflow, Zap } from 'lucide-react';
+import { BellRing, Check, ChevronsUpDown, ClipboardList, LogOut, Menu, MessagesSquare, ScrollText, Settings2, Workflow, Zap } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
@@ -13,6 +13,7 @@ const NAV = [
   { href: '/setup', label: 'Setup', icon: Settings2 },
   { href: '/auto-reply', label: 'Auto Reply', icon: Zap },
   { href: '/flows', label: 'Flow Builder', icon: Workflow },
+  { href: '/forms', label: 'WhatsApp Forms', icon: ClipboardList },
   { href: '/chats', label: 'Chats', icon: MessagesSquare },
   { href: '/logs', label: 'Logs', icon: ScrollText },
   // Only for the account that sends renewal reminders (REMINDERS_WORKSPACE on the server).

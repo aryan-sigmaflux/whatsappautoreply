@@ -14,7 +14,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Chat, ChatMessage
-from app.services.matcher import Tap
+from app.services.matcher import FormReply, Tap
 
 WINDOW = timedelta(hours=24)  # WhatsApp's customer service window
 _MEDIA = ("image", "video", "audio", "document", "sticker")
@@ -45,6 +45,8 @@ def _preview(direction: str, kind: str, content: dict) -> str:
         text = content.get("text") or ""
         if kind == "media":
             text = f"[{content.get('message_type') or 'media'}]"
+        if kind == "form":
+            text = f"[form] {content.get('flow_name') or 'submitted'}"
     else:
         text = (
             content.get("body")
@@ -66,7 +68,13 @@ async def get_or_create(db: AsyncSession, workspace_id: uuid.UUID, contact: str,
     return await get(db, workspace_id, contact)
 
 
-def inbound_content(payload: dict, text: str, tap: Tap | None) -> tuple[str, dict]:
+def inbound_content(payload: dict, text: str, tap: Tap | None, form: FormReply | None = None) -> tuple[str, dict]:
+    if form:
+        return "form", {
+            "flow_name": form.flow_name,
+            "flow_id": form.flow_id,
+            "answers": [{"label": k, "value": v} for k, v in form.answers],
+        }
     message_type = str(payload.get("message_type") or "text").lower()
     if message_type in _MEDIA:
         return "media", {"message_type": message_type, "url": str(payload.get("message_text") or "")}

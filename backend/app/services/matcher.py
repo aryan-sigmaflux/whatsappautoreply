@@ -97,6 +97,91 @@ def extract_tap(payload: dict) -> Tap | None:
     return None
 
 
+def sender(payload: dict) -> tuple[str, str]:
+    """(contact number, profile name). A form submission names the contact in userInfo."""
+    info = payload.get("userInfo") if isinstance(payload.get("userInfo"), dict) else {}
+    raw = payload.get("message_from") or payload.get("profile_wa_id") or info.get("receiver") or ""
+    contact = "".join(ch for ch in str(raw) if ch.isdigit())
+    name = str(payload.get("profile_name") or info.get("profile_name") or "").strip()
+    return contact, name
+
+
+@dataclass
+class FormReply:
+    """A submitted WhatsApp Form (WhatsApp Flow)."""
+
+    flow_id: str | None  # Meta's flow id, when the payload says which form it was
+    flow_name: str
+    reply_to: str | None  # id of the message whose form button was used
+    answers: list[tuple[str, str]]
+
+    def summary(self) -> str:
+        parts = ", ".join(f"{k}: {v}" for k, v in self.answers)
+        label = f"Form submitted: {self.flow_name}" if self.flow_name else "Form submitted"
+        return f"{label} — {parts}" if parts else label
+
+
+def _answer(value) -> str:
+    if isinstance(value, list):
+        return ", ".join(_answer(v) for v in value)
+    if isinstance(value, dict):
+        return json.dumps(value, ensure_ascii=False)
+    return "" if value is None else str(value)
+
+
+def _answers(data) -> list[tuple[str, str]]:
+    entries = [data] if isinstance(data, dict) else data if isinstance(data, list) else []
+    out = [(str(k), _answer(v)) for entry in entries if isinstance(entry, dict) for k, v in entry.items()]
+    return out[:100]
+
+
+def extract_form(payload: dict) -> FormReply | None:
+    """The submitted form, or None when the payload isn't a form submission.
+
+    Two shapes are understood:
+    - GetGabs' form webhook: {userInfo: {receiver, profile_name}, flow_id, flow_name,
+      targetedMsgId, data: [{field: [answers]}, ...]} (no message_id or direction).
+    - Meta's nfm_reply, forwarded like other messages: message_text is a JSON string with
+      interactive.nfm_reply.response_json (a JSON string of the answers + flow_token).
+    """
+    if isinstance(payload.get("userInfo"), dict) and ("flow_id" in payload or "data" in payload):
+        return FormReply(
+            flow_id=str(payload.get("flow_id") or "").strip() or None,
+            flow_name=str(payload.get("flow_name") or "").strip(),
+            reply_to=str(payload.get("targetedMsgId") or payload.get("targeted_message_id") or "") or None,
+            answers=_answers(payload.get("data")),
+        )
+    raw = payload.get("message_text")
+    if not isinstance(raw, str) or "nfm_reply" not in raw:
+        return None
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    interactive = data.get("interactive") if isinstance(data.get("interactive"), dict) else {}
+    nfm = interactive.get("nfm_reply") or data.get("nfm_reply")
+    if not isinstance(nfm, dict):
+        return None
+    response = nfm.get("response_json")
+    if isinstance(response, str):
+        try:
+            response = json.loads(response)
+        except ValueError:
+            response = {}
+    if not isinstance(response, dict):
+        response = {}
+    context = data.get("context") if isinstance(data.get("context"), dict) else {}
+    reply_to = context.get("id") or payload.get("targeted_message_id")
+    return FormReply(
+        flow_id=None,
+        flow_name=str(nfm.get("name") or "").strip() if nfm.get("name") != "flow" else "",
+        reply_to=str(reply_to) if reply_to else None,
+        answers=_answers({k: v for k, v in response.items() if k != "flow_token"}),
+    )
+
+
 def find_match(triggers: list[Trigger], text: str, source: str | None) -> Match | None:
     message = normalize(text)
     source_norm = normalize(source or "")

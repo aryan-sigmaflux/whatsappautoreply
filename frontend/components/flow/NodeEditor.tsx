@@ -104,7 +104,7 @@ function QuestionForm({ data, onChange }: { data: FlowNodeData; onChange: (d: Fl
   );
 }
 
-const TITLES = { start: 'Trigger', buttons: 'Quick Reply', list: 'Interactive List', question: 'Question' } as const;
+const TITLES = { start: 'Trigger', buttons: 'Quick Reply', list: 'Interactive List', question: 'Question', form: 'WhatsApp Form' } as const;
 
 export default function NodeEditor({
   workspaceId,
@@ -123,11 +123,12 @@ export default function NodeEditor({
   const title = type === 'send' ? SEND_LABEL[data.response_type ?? 'text'].label : TITLES[type as keyof typeof TITLES];
   const problem = nodeProblem(type, data);
 
-  let preview: { t: 'text' | SendType | 'quick_reply' | 'list'; r: AnyResponse } | null = null;
+  let preview: { t: 'text' | SendType | 'quick_reply' | 'list' | 'whatsapp_form'; r: AnyResponse } | null = null;
   if (type === 'send' && data.response_type && data.response) preview = { t: data.response_type, r: data.response };
   if (type === 'buttons' && data.response) preview = { t: 'quick_reply', r: data.response };
   if (type === 'list' && data.response) preview = { t: 'list', r: data.response };
   if (type === 'question') preview = { t: 'text', r: { body: data.body ?? '' } };
+  if (type === 'form' && data.response) preview = { t: 'whatsapp_form', r: data.response };
 
   return (
     <div className="flex h-full flex-col">
@@ -184,6 +185,23 @@ export default function NodeEditor({
         )}
 
         {type === 'question' && <QuestionForm data={data} onChange={onChange} />}
+
+        {type === 'form' && (
+          <>
+            <ResponseForm
+              workspaceId={workspaceId}
+              type="whatsapp_form"
+              inFlow
+              value={data.response ?? defaults().whatsapp_form}
+              onChange={(response) => onChange({ ...data, response })}
+            />
+            <p className="flex items-start gap-2 rounded-lg bg-slate-50 p-3 text-xs text-slate-600">
+              <Info className="mt-0.5 size-4 shrink-0 text-slate-400" />
+              The flow waits here. Submitting the form follows &quot;Form submitted&quot;; typing a message instead takes
+              &quot;default&quot;. The answers show in the Chats tab.
+            </p>
+          </>
+        )}
 
         {(type === 'buttons' || type === 'list') && (
           <p className="flex items-start gap-2 rounded-lg bg-slate-50 p-3 text-xs text-slate-600">

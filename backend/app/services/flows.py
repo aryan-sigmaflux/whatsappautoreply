@@ -8,6 +8,8 @@ Node types (node["data"] shape):
   buttons   {response: QuickReplyResponse}             waits; one output per button id + "default"
   list      {response: ListResponse}                   waits; one output per row id + "default"
   question  {body, cases: [{id, match_type, keywords}]} waits; one output per case id + "default"
+  form      {response: WhatsAppFormResponse}           sends a WhatsApp Form and waits; outputs
+                                                       "submitted" + "default" (typed instead)
 
 Edges are React Flow edges; sourceHandle is the output name ("next", an option id or "default").
 Sending nodes chain straight through to the next node; a waiting node sends its message
@@ -19,15 +21,22 @@ from dataclasses import dataclass, field
 
 from pydantic import ValidationError
 
-from app.schemas import RESPONSE_MODELS, FlowGraph, ListResponse, QuickReplyResponse
+from app.schemas import RESPONSE_MODELS, FlowGraph, ListResponse, QuickReplyResponse, WhatsAppFormResponse
 from app.services.matcher import normalize
 
-WAITING = {"buttons", "list", "question"}
+WAITING = {"buttons", "list", "question", "form"}
 SEND_TYPES = {"text", "file", "cta_url", "location"}
 # Stops a loop of sending nodes from messaging a customer forever.
 MAX_STEPS = 25
 
-_LABEL = {"start": "Trigger", "send": "Send Message", "buttons": "Quick Reply", "list": "Interactive List", "question": "Question"}
+_LABEL = {
+    "start": "Trigger",
+    "send": "Send Message",
+    "buttons": "Quick Reply",
+    "list": "Interactive List",
+    "question": "Question",
+    "form": "WhatsApp Form",
+}
 _SEND_LABEL = {"text": "Send Message", "file": "Media / File", "cta_url": "CTA URL Button", "location": "Location"}
 
 
@@ -54,6 +63,8 @@ def handles(node: dict) -> list[str]:
     kind = node.get("type")
     if kind in ("start", "send"):
         return ["next"]
+    if kind == "form":
+        return ["submitted", "default"]
     if kind == "buttons":
         options = _buttons(node)
     elif kind == "list":
@@ -87,6 +98,8 @@ def message_for(node: dict) -> tuple[str, dict] | None:
         return "list", data.get("response") or {}
     if kind == "question" and (data.get("body") or "").strip():
         return "text", {"body": data["body"]}
+    if kind == "form":
+        return "whatsapp_form", data.get("response") or {}
     return None
 
 
@@ -169,6 +182,26 @@ def option_by_title(graph: dict, title: str, skip: str | None = None) -> tuple[s
     return hits[0] if len(hits) == 1 else None
 
 
+def form_step(graph: dict, waiting_id: str | None, flow_id: str | None) -> str | None:
+    """The WhatsApp Form step a submission belongs to: the waiting step, when it sent this
+    form (or the submission doesn't say which form it was); otherwise the only step in the
+    flow that sends this form, so submitting an older form message still continues."""
+    def sends(node: dict | None) -> bool:
+        if not node or node.get("type") != "form":
+            return False
+        sent = str(((node.get("data") or {}).get("response") or {}).get("flow_id") or "")
+        return not flow_id or sent == flow_id
+
+    nodes = graph.get("nodes", [])
+    waiting = next((n for n in nodes if n.get("id") == waiting_id), None) if waiting_id else None
+    if sends(waiting):
+        return waiting_id
+    if not flow_id:
+        return None
+    hits = [n["id"] for n in nodes if sends(n)]
+    return hits[0] if len(hits) == 1 else None
+
+
 # ── Validation ─────────────────────────────────────
 
 
@@ -223,6 +256,10 @@ def clean_graph(graph: FlowGraph, strict: bool) -> dict:
                 titles = [normalize(o["title"]) for o in (_buttons(node) if node["type"] == "buttons" else _rows(node))]
                 if len(titles) != len(set(titles)):
                     raise FlowInvalid(f"{_describe(node)}: options need different titles")
+            elif node["type"] == "form":
+                data["response"] = WhatsAppFormResponse.model_validate(data.get("response") or {}).model_dump(
+                    mode="json", exclude_none=True
+                )
             elif node["type"] == "question":
                 if not (data.get("body") or "").strip():
                     raise FlowInvalid(f"{_describe(node)}: write the question")
@@ -267,6 +304,8 @@ def _height(node: dict) -> int:
     kind = node.get("type")
     if kind == "start":
         return 110
+    if kind == "form":
+        return 250
     if kind in ("buttons", "list", "question"):
         options = len(_buttons(node) if kind == "buttons" else _rows(node) if kind == "list" else _cases(node))
         return 220 + 34 * options

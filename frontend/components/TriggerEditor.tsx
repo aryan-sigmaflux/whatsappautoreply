@@ -192,7 +192,7 @@ export default function TriggerEditor({ workspaceId, trigger }: { workspaceId: s
 
         <Card step={2} title="Add Action" subtitle="What should happen when triggered?">
           <p className="mb-2 text-sm font-medium text-slate-700">Response type</p>
-          <div className="grid grid-cols-3 gap-2 sm:grid-cols-4 2xl:grid-cols-7">
+          <div className="grid grid-cols-3 gap-2 sm:grid-cols-4 2xl:grid-cols-8">
             {RESPONSE_TYPES.map(({ type, label, icon: Icon }) => (
               <button
                 key={type}

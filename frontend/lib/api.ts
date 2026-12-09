@@ -20,7 +20,7 @@ export type Workspace = {
 };
 
 export type MatchType = 'equals' | 'contains' | 'any';
-export type ResponseType = 'text' | 'file' | 'quick_reply' | 'cta_url' | 'list' | 'location' | 'flow';
+export type ResponseType = 'text' | 'file' | 'quick_reply' | 'cta_url' | 'list' | 'location' | 'flow' | 'whatsapp_form';
 export type MediaType = 'image' | 'video' | 'audio' | 'document';
 
 export type Header = {
@@ -48,6 +48,16 @@ export type ListResponse = {
 };
 export type LocationResponse = { latitude: number | string; longitude: number | string; name?: string; address?: string };
 export type FlowRefResponse = { flow_id: string };
+/** Sends a WhatsApp Flow (Meta's in-chat form). flow_id is Meta's id, copied from the WhatsApp Forms tab. */
+export type WhatsAppFormResponse = {
+  flow_id: string;
+  flow_name?: string;
+  screen?: string;
+  header?: Header;
+  body: string;
+  footer?: string;
+  button_text: string;
+};
 
 export type AnyResponse =
   | TextResponse
@@ -56,7 +66,8 @@ export type AnyResponse =
   | CtaUrlResponse
   | ListResponse
   | LocationResponse
-  | FlowRefResponse;
+  | FlowRefResponse
+  | WhatsAppFormResponse;
 
 export type Trigger = {
   id: string;
@@ -78,12 +89,12 @@ export type TriggerInput = Omit<Trigger, 'id' | 'created_at' | 'updated_at' | 'c
 export type TryResult = { trigger: Trigger | null; matched_keyword: string | null; reason: string };
 
 // Flows — graph is stored in React Flow's own shape. See backend app/services/flows.py.
-export type FlowNodeType = 'start' | 'send' | 'buttons' | 'list' | 'question';
+export type FlowNodeType = 'start' | 'send' | 'buttons' | 'list' | 'question' | 'form';
 export type SendType = 'text' | 'file' | 'cta_url' | 'location';
 export type QuestionCase = { id: string; match_type: 'equals' | 'contains'; keywords: string[] };
 export type FlowNodeData = {
   response_type?: SendType; // send
-  response?: AnyResponse; // send, buttons (QuickReplyResponse), list (ListResponse)
+  response?: AnyResponse; // send, buttons (QuickReplyResponse), list (ListResponse), form (WhatsAppFormResponse)
   body?: string; // question
   cases?: QuestionCase[]; // question
 };
@@ -112,6 +123,23 @@ export type SimulateResult = {
   note: string | null;
 };
 
+/** A WhatsApp Flow published in the GetGabs account, added in the WhatsApp Forms tab. */
+export type WhatsAppForm = {
+  id: string;
+  name: string;
+  /** Meta's id for the flow */
+  flow_id: string;
+  /** The screen it opens on; null = the flow's first screen */
+  screen: string | null;
+  /** "Trigger: X" / "Flow: Y" */
+  used_by: string[];
+  created_at: string;
+  updated_at: string;
+};
+export type WhatsAppFormInput = { name: string; flow_id: string; screen: string | null };
+/** A submitted form, as logged in the Chats tab. */
+export type FormAnswers = { flow_name?: string; flow_id?: string | null; answers?: { label: string; value: string }[] };
+
 export type Chat = {
   id: number;
   contact: string;
@@ -126,7 +154,7 @@ export type Chat = {
 export type ChatMessage = {
   id: number;
   direction: 'in' | 'out';
-  /** in: text | button | media; out: a reply type */
+  /** in: text | button | media | form; out: a reply type */
   kind: string;
   content: Record<string, unknown>;
   sent_by: string | null;
@@ -303,8 +331,19 @@ export const endpoints = {
     api<Flow>(`/api/workspaces/${ws}/flows/${id}`, json(body, 'PUT')),
   duplicateFlow: (ws: string, id: string) => api<Flow>(`/api/workspaces/${ws}/flows/${id}/duplicate`, { method: 'POST' }),
   deleteFlow: (ws: string, id: string) => api<void>(`/api/workspaces/${ws}/flows/${id}`, { method: 'DELETE' }),
-  simulateFlow: (ws: string, id: string, body: { graph: FlowGraph; waiting_node_id: string | null; message: string; option_id?: string | null }) =>
+  simulateFlow: (
+    ws: string,
+    id: string,
+    body: { graph: FlowGraph; waiting_node_id: string | null; message: string; option_id?: string | null; submitted_node_id?: string | null },
+  ) =>
     api<SimulateResult>(`/api/workspaces/${ws}/flows/${id}/simulate`, json(body)),
+
+  forms: (ws: string) => api<WhatsAppForm[]>(`/api/workspaces/${ws}/forms`),
+  createForm: (ws: string, body: WhatsAppFormInput) => api<WhatsAppForm>(`/api/workspaces/${ws}/forms`, json(body)),
+  updateForm: (ws: string, id: string, body: WhatsAppFormInput) =>
+    api<WhatsAppForm>(`/api/workspaces/${ws}/forms/${id}`, json(body, 'PUT')),
+  deleteForm: (ws: string, id: string) => api<void>(`/api/workspaces/${ws}/forms/${id}`, { method: 'DELETE' }),
+  testForm: (ws: string, id: string, to: string) => api<{ ok: boolean }>(`/api/workspaces/${ws}/forms/${id}/test`, json({ to })),
 
   chats: (ws: string, q = '') => api<Chat[]>(`/api/workspaces/${ws}/chats?q=${encodeURIComponent(q)}`),
   chat: (ws: string, id: number) => api<{ chat: Chat; messages: ChatMessage[] }>(`/api/workspaces/${ws}/chats/${id}`),
@@ -366,6 +405,7 @@ export const RESPONSE_LABEL: Record<ResponseType, string> = {
   list: 'List',
   location: 'Location',
   flow: 'Flow',
+  whatsapp_form: 'WhatsApp Form',
 };
 
 /** "15 days before", "1 day before", "On expiry day" */

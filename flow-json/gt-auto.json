@@ -1,6 +1,6 @@
 {
   "name": "G T Auto",
-  "description": "Main menu: cars, insurance, loans, contact",
+  "description": "Main menu: cars (WhatsApp forms), insurance, loans, contact",
   "graph": {
     "nodes": [
       {
@@ -59,22 +59,34 @@
         }
       },
       {
-        "id": "new_car_msg",
-        "type": "send",
+        "id": "new_car_form",
+        "type": "form",
         "data": {
-          "response_type": "text",
           "response": {
-            "body": "Thank you for your interest in a new car! Please share your name, the car model you are interested in and your budget. Our team will get back to you shortly."
+            "flow_id": "NEW_CAR_FLOW_ID",
+            "flow_name": "New Car",
+            "header": {
+              "type": "text",
+              "text": "NEW CAR FORM HEADER"
+            },
+            "body": "NEW CAR FORM MESSAGE",
+            "button_text": "Kindly fill the form"
           }
         }
       },
       {
-        "id": "used_car_msg",
-        "type": "send",
+        "id": "used_car_form",
+        "type": "form",
         "data": {
-          "response_type": "text",
           "response": {
-            "body": "Thank you for your interest in a used car! Please share your name, the car model you are looking for and your budget. Our team will get back to you shortly."
+            "flow_id": "USED_CAR_FLOW_ID",
+            "flow_name": "Used Car",
+            "header": {
+              "type": "text",
+              "text": "Awesome, we are here to deliver your Car at the earliest."
+            },
+            "body": "We are trusted by 1000+ clients with our expertise in delivering Non Accidental Used Cars with Lowest Rate of Interests, Warranty & Service Records. Please help us with the details.\n\nCatalog Link: https://wa.me/c/919090878723",
+            "button_text": "Kindly fill the form"
           }
         }
       },
@@ -154,7 +166,7 @@
         "data": {
           "response_type": "text",
           "response": {
-            "body": "Have you booked the car? If booked, please share the booking details with us."
+            "body": "Have you booked the car? If no we can help you with a better deal on New Car as well. If booked, please share the booking details with us."
           }
         }
       },
@@ -277,13 +289,13 @@
         "id": "e-menu-new_car",
         "source": "menu",
         "sourceHandle": "new_car",
-        "target": "new_car_msg"
+        "target": "new_car_form"
       },
       {
         "id": "e-menu-used_car",
         "source": "menu",
         "sourceHandle": "used_car",
-        "target": "used_car_msg"
+        "target": "used_car_form"
       },
       {
         "id": "e-menu-general_insurance",

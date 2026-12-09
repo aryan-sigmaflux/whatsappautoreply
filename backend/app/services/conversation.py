@@ -12,6 +12,9 @@ What to send for one inbound message. Order of precedence:
   4. Otherwise the normal keyword triggers (Equals > Contains > Any).
      If none fires the contact stays where they were in the flow, so a later tap still works.
 
+A submitted WhatsApp Form never goes to the keyword triggers. It continues the contact's flow
+from the WhatsApp Form step that sent it (its "submitted" path), else it is only logged.
+
 A trigger whose response_type is "flow" starts that flow; any other trigger sends one
 message and forgets whatever flow the contact was in. When a flow's path finishes, the
 session is kept with node_id "" so older taps still work until it expires.
@@ -32,7 +35,7 @@ from app.database import SessionLocal
 from app.models import Chat, Flow, FlowSession, ProcessedMessage, Trigger, WebhookLog, Workspace
 from app.security import decrypt
 from app.services import chats, flows, getgabs
-from app.services.matcher import extract_tap, extract_text, find_match
+from app.services.matcher import extract_form, extract_tap, extract_text, find_match, sender
 
 log = logging.getLogger(__name__)
 
@@ -40,10 +43,6 @@ SESSION_HOURS = 24  # WhatsApp's reply window
 _DEDUPE_DAYS = 7
 LOG_DAYS = 30  # how long the Logs tab keeps webhook requests
 _KEEP = object()  # leave the contact's flow position unchanged
-
-
-def _contact(payload: dict) -> str:
-    return "".join(ch for ch in str(payload.get("message_from") or payload.get("profile_wa_id") or "") if ch.isdigit())
 
 
 async def _set_result(log_id: int | None, result: str) -> None:
@@ -65,13 +64,13 @@ async def handle(workspace_id: uuid.UUID, payload: dict, log_id: int | None = No
 
 async def _handle(workspace_id: uuid.UUID, payload: dict) -> str:
     """Reply to one message; returns the result line for the Logs tab."""
-    to = _contact(payload)
+    to, name = sender(payload)
     if not to:
         return "Not replied: the message has no sender number"
-    text = extract_text(payload)
-    tap = extract_tap(payload)
+    form = extract_form(payload)
+    text = "" if form else extract_text(payload)
+    tap = None if form else extract_tap(payload)
     source = payload.get("referral_source_domain")
-    name = str(payload.get("profile_name") or "").strip()
     now = datetime.now(timezone.utc)
 
     async with SessionLocal() as db:
@@ -128,7 +127,20 @@ async def _handle(workspace_id: uuid.UUID, payload: dict) -> str:
                 picked = (flow, *hit)
 
         handled = False
-        if picked:
+        if form:
+            # A form submission only ever continues a flow; it never fires keyword triggers.
+            handled = True
+            node_id = flows.form_step(flow.graph, waiting_id, form.flow_id) if flow else None
+            if node_id:
+                target = flows.next_target(flow.graph, node_id, "submitted")
+                reason = f"flow '{flow.name}' form submitted"
+                if target or node_id == waiting_id:
+                    step = flows.run(flow.graph, target)
+                    outputs, position = step.outputs, (flow.id, step.waiting or "")
+                    sent_by = f"Flow: {flow.name}"
+                else:
+                    problem = "the Form submitted path of that (earlier) form step isn't connected"
+        elif picked:
             f, node_id, option = picked
             target = flows.next_target(f.graph, node_id, option)
             # An unconnected option ends the flow when tapped on the waiting step; on an older
@@ -186,7 +198,7 @@ async def _handle(workspace_id: uuid.UUID, payload: dict) -> str:
 
         # Chats tab: every contact gets a chat, and every message is logged in it.
         chat = await chats.get_or_create(db, workspace_id, to, name)
-        kind, content = chats.inbound_content(payload, text, tap)
+        kind, content = chats.inbound_content(payload, text, tap, form)
         chats.add(db, chat, "in", kind, content, name=name)
         chat_id = chat.id
         await db.commit()
@@ -214,6 +226,8 @@ async def _handle(workspace_id: uuid.UUID, payload: dict) -> str:
                 await db.commit()
 
     if not outputs:
+        if form and not reason:
+            return "No reply: form submission saved to the chat (the contact isn't waiting on a WhatsApp Form step)"
         if problem:
             return f"Not replied: {reason} matched, but {problem}"
         if reason:
@@ -229,12 +243,15 @@ async def _handle(workspace_id: uuid.UUID, payload: dict) -> str:
 async def record(workspace_id: uuid.UUID, payload: dict) -> None:
     """A message we don't reply to (paused workspace, or no API key): it is still logged in
     the contact's chat, so the Chats tab shows it and its 24-hour window stays right."""
-    to = _contact(payload)
+    to, name = sender(payload)
     if not to:
         return
-    name = str(payload.get("profile_name") or "").strip()
+    form = extract_form(payload)
     async with SessionLocal() as db:
         chat = await chats.get_or_create(db, workspace_id, to, name)
-        kind, content = chats.inbound_content(payload, extract_text(payload), extract_tap(payload))
+        if form:
+            kind, content = chats.inbound_content(payload, "", None, form)
+        else:
+            kind, content = chats.inbound_content(payload, extract_text(payload), extract_tap(payload))
         chats.add(db, chat, "in", kind, content, name=name)
         await db.commit()

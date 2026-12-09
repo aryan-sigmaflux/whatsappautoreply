@@ -1,9 +1,18 @@
 'use client';
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Clock, FileText, Lock, MessagesSquare, Paperclip, Reply, Search, Send, X } from 'lucide-react';
+import { ArrowLeft, ClipboardCheck, Clock, FileText, Lock, MessagesSquare, Paperclip, Reply, Search, Send, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { endpoints, timeAgo, type AnyResponse, type Chat, type ChatMessage, type MediaType, type ResponseType } from '@/lib/api';
+import {
+  endpoints,
+  timeAgo,
+  type AnyResponse,
+  type Chat,
+  type ChatMessage,
+  type FormAnswers,
+  type MediaType,
+  type ResponseType,
+} from '@/lib/api';
 import { MessageBubble } from './ResponsePreview';
 import { ErrorText, Input, Spinner } from './ui';
 
@@ -126,7 +135,33 @@ export function ChatList({
 
 // ── One message ────────────────────────────────────
 
+function FormSubmission({ m }: { m: ChatMessage }) {
+  const c = m.content as FormAnswers;
+  const answers = c.answers ?? [];
+  return (
+    <div className="w-[320px] max-w-full rounded-lg rounded-tl-none bg-white px-2.5 py-2 text-[13px] leading-snug text-slate-800 shadow-sm">
+      <p className="mb-1.5 flex items-center gap-1.5 font-medium text-emerald-700">
+        <ClipboardCheck className="size-4" /> Form submitted{c.flow_name ? `: ${c.flow_name}` : ''}
+      </p>
+      {answers.length ? (
+        <dl className="space-y-1">
+          {answers.map((a, i) => (
+            <div key={i} className="rounded-md bg-slate-50 px-2 py-1">
+              <dt className="text-[11px] break-all text-slate-500">{a.label}</dt>
+              <dd className="break-words whitespace-pre-wrap">{a.value || '—'}</dd>
+            </div>
+          ))}
+        </dl>
+      ) : (
+        <p className="text-xs text-muted">No answers were included.</p>
+      )}
+      <p className="mt-0.5 text-right text-[10px] text-slate-400">{clock(m.created_at)}</p>
+    </div>
+  );
+}
+
 function Inbound({ m }: { m: ChatMessage }) {
+  if (m.kind === 'form') return <FormSubmission m={m} />;
   const c = m.content as { text?: string; message_type?: string; url?: string };
   return (
     <div className="max-w-[320px] rounded-lg rounded-tl-none bg-white px-2.5 py-2 text-[13px] leading-snug text-slate-800 shadow-sm">
