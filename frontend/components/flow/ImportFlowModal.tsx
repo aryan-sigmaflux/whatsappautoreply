@@ -4,7 +4,7 @@ import { useMutation } from '@tanstack/react-query';
 import { Download, FileJson, Upload } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useRef, useState } from 'react';
-import { endpoints, type FlowGraph, type Workspace } from '@/lib/api';
+import { endpoints, type Flow, type FlowGraph, type Workspace } from '@/lib/api';
 import { Button, ErrorText, Field, Input, Modal } from '../ui';
 
 /**
@@ -99,14 +99,24 @@ function parse(text: string, fileName: string): Parsed {
   return { name, description, graph: { nodes: graph.nodes, edges: graph.edges ?? [] } };
 }
 
-function downloadSample() {
-  const blob = new Blob([JSON.stringify(SAMPLE, null, 2)], { type: 'application/json' });
+function downloadJson(data: unknown, fileName: string) {
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = 'sample-flow.json';
+  a.download = fileName;
   a.click();
   URL.revokeObjectURL(url);
+}
+
+function downloadSample() {
+  downloadJson(SAMPLE, 'sample-flow.json');
+}
+
+/** Downloads a saved flow in the import format, so it can be imported into another workspace. */
+export function exportFlow(flow: Flow) {
+  const slug = flow.name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'flow';
+  downloadJson({ name: flow.name, description: flow.description ?? undefined, graph: flow.graph }, `${slug}.json`);
 }
 
 export default function ImportFlowModal({ ws, open, onClose }: { ws: Workspace; open: boolean; onClose: () => void }) {

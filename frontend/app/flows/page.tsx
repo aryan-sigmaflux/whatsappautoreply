@@ -1,12 +1,12 @@
 'use client';
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ChevronDown, Copy, FileJson, Pencil, Plus, Search, Sparkles, Trash2, Workflow } from 'lucide-react';
+import { ChevronDown, Copy, Download, FileJson, Pencil, Plus, Search, Sparkles, Trash2, Workflow } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import AppShell, { useWorkspaces } from '@/components/AppShell';
-import ImportFlowModal from '@/components/flow/ImportFlowModal';
+import ImportFlowModal, { exportFlow } from '@/components/flow/ImportFlowModal';
 import NoWorkspace from '@/components/NoWorkspace';
 import { Button, ErrorText, Field, Input, Modal, Select, Spinner, Textarea } from '@/components/ui';
 import { endpoints, timeAgo, type FlowSummary, type Workspace } from '@/lib/api';
@@ -173,6 +173,10 @@ function FlowList({ ws }: { ws: Workspace }) {
       router.push(`/flows/${f.id}`);
     },
   });
+  const exporting = useMutation({
+    mutationFn: (f: FlowSummary) => endpoints.flow(ws.id, f.id),
+    onSuccess: exportFlow,
+  });
   const remove = useMutation({
     mutationFn: (f: FlowSummary) => endpoints.deleteFlow(ws.id, f.id),
     onSuccess: () => {
@@ -284,6 +288,14 @@ function FlowList({ ws }: { ws: Workspace }) {
                         >
                           <Copy className="size-4" />
                         </button>
+                        <button
+                          onClick={() => exporting.mutate(f)}
+                          disabled={exporting.isPending && exporting.variables?.id === f.id}
+                          className="rounded-md p-2 text-slate-600 hover:bg-slate-100 disabled:opacity-50"
+                          title="Export JSON"
+                        >
+                          <Download className="size-4" />
+                        </button>
                         <Link href={`/flows/${f.id}`} className="rounded-md p-2 text-slate-600 hover:bg-slate-100" title="Edit">
                           <Pencil className="size-4" />
                         </Link>
@@ -307,6 +319,7 @@ function FlowList({ ws }: { ws: Workspace }) {
         )}
       </div>
       <ErrorText error={duplicate.error} />
+      <ErrorText error={exporting.error} />
 
       <NewFlowModal ws={ws} open={creating} onClose={() => setCreating(false)} />
       <ImportFlowModal ws={ws} open={importing} onClose={() => setImporting(false)} />

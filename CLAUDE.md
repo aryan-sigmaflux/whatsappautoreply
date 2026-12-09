@@ -102,6 +102,8 @@ flow-json/                flow files ready for Import JSON (e.g. gt-auto.json)
   looked up by option id across all Active flows, so two imports must not share ids), checks
   every step like saving as Active, lays the flow out when any step has no `position`, and
   saves it as a Draft.
+- **Export JSON** (download icon on each row of the Flow Builder list, `exportFlow` in `ImportFlowModal.tsx`)
+  downloads a saved flow as `{name, description, graph}`, ready for Import JSON in any workspace.
 
 ## Webhook flow (`routers/webhook.py`)
 
