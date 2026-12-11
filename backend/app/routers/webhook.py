@@ -89,12 +89,15 @@ async def receive(token: str, request: Request, background: BackgroundTasks):
             )
             is_new = inserted is not None
 
-        inbound = str(payload.get("direction") or "inbound").lower() == "inbound"
+        # Only a message marked inbound is a customer's. Form submissions carry no direction.
+        direction = str(payload.get("direction") or ("inbound" if form else "")).strip().lower()
         if not readable:
             state, result = "unreadable", "Ignored: the body was not JSON or a form"
         elif not is_new:
             state, result = "duplicate", "Ignored: a retry of a message already handled"
-        elif not inbound:
+        elif not direction:
+            state, result = "outbound", "Ignored: GetGabs didn't say it came from a customer (no direction)"
+        elif direction != "inbound":
             state, result = "outbound", "Ignored: a message sent from this number, not by a customer"
         elif not ws.is_active:
             state, result = "paused", "Not replied: this account is paused"
